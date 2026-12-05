@@ -6,7 +6,9 @@ import { SAMPLES } from './samples.js?v=3';
 
 const parser = createParser(chrono);
 const $ = (s, el = document) => el.querySelector(s);
-const COLORS = ['#3b82f6', '#f97316', '#a855f7', '#10b981', '#ec4899', '#eab308', '#06b6d4', '#ef4444'];
+// Course identity stays muted and cool so the warm heat scale is the only loud color.
+const COLORS = ['#4f6bed', '#8b5cf6', '#0e9488', '#64748b', '#c2418a', '#0284c7', '#6b8e23', '#4338ca'];
+const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const STORE = 'termradar:v1';
 const HEAVY = new Set(['exam', 'project', 'paper', 'presentation']);
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -161,8 +163,9 @@ function render() {
   $('#intake').hidden = has && !state.showIntake;
   $('#btn-export').hidden = !has;
   $('#btn-add').hidden = !has;
-  $('#btn-add').textContent = state.showIntake ? 'Back to radar' : '+ Add syllabus';
+  $('#btn-add').innerHTML = state.showIntake ? `${ic('back')}Back to radar` : `${ic('plus')}Add syllabus`;
   if (!has) return;
+  state.courses.forEach((c, k) => { c.color = COLORS[k % COLORS.length]; });
   const { weeks, max } = buildWeeks();
   if (!weeks.find((w) => w.key === state.selectedWeek)) state.selectedWeek = weeks[0]?.key;
   renderStats(weeks);
@@ -180,42 +183,44 @@ function renderStats(weeks) {
   const exams = items.filter((i) => i.type === 'exam').length;
   $('#stats').innerHTML = [
     stat('Deadlines found', items.length, `${state.courses.length} course${state.courses.length === 1 ? '' : 's'} · ${exams} exams`),
-    stat('Worst week', worst ? `Wk of ${fmt(worst.start)}` : '—', worst ? `${worst.items.filter((i) => i.type !== 'break').length} items · ${Math.round(worst.gradeShare)}% of grades` : '', true),
+    stat('Heaviest week', worst ? fmt(worst.start) : '—', worst ? `${worst.items.filter((i) => i.type !== 'break').length} items · ${Math.round(worst.gradeShare)}% of grades` : '', true),
     stat('Collision weeks', clashes, 'major work in 2+ courses at once'),
     stat('Due in next 14 days', soon, soon ? 'start now' : 'you’re clear for now'),
   ].join('');
-  if (animateNext) document.querySelectorAll('#stats .v').forEach((el) => countUp(el, el.dataset.v));
 }
-const stat = (k, v, d, hot) => `<div class="stat card${hot ? ' hot' : ''}"><div class="k">${k}</div><div class="v" data-v="${esc(v)}">${esc(v)}</div><div class="d">${esc(d)}</div></div>`;
+const stat = (k, v, d, hot) => `<div class="stat"><div class="k">${k}</div><div class="v">${hot ? '<i class="sw" aria-hidden="true"></i>' : ''}${esc(v)}</div><div class="d">${esc(d)}</div></div>`;
 
 function renderHeat(weeks, max) {
   const heat = $('#heat');
   heat.style.gridTemplateColumns = `auto repeat(${weeks.length}, minmax(30px, 1fr))`;
   const nowKey = iso(weekStart(TODAY));
   let html = '<div></div>' + weeks.map((w) => `<div class="colhead${w.key === nowKey ? ' now' : ''}">${fmt(w.start, { month: 'numeric', day: 'numeric' })}</div>`).join('');
-  let idx = 0;
-  for (const c of state.courses) {
+  for (const [r, c] of state.courses.entries()) {
     html += `<div class="rowlabel"><span class="dot" style="background:${c.color}"></span>${esc(c.code)}</div>`;
     html += weeks.map((w, k) => {
-      idx = k + state.courses.indexOf(c) * 4;
       const s = w.per[c.id] || 0;
       const brk = !s && w.items.some((i) => i.courseId === c.id && i.type === 'break');
       const n = w.items.filter((i) => i.courseId === c.id && i.type !== 'break').length;
-      return `<button class="cell l${level(s, max)}${brk ? ' brk' : ''}${w.key === state.selectedWeek ? ' sel' : ''}" style="--i:${idx}" data-week="${w.key}" data-cid="${c.id}" aria-label="${esc(c.code)}, week of ${fmt(w.start)}: ${n} item${n === 1 ? '' : 's'}${brk ? ', no class' : ''}">${n > 1 ? n : ''}</button>`;
+      return `<button class="cell l${level(s, max)}${brk ? ' brk' : ''}${w.key === state.selectedWeek ? ' sel' : ''}" style="--col:${k};--row:${r}" data-week="${w.key}" data-cid="${c.id}" aria-label="${esc(c.code)}, week of ${fmt(w.start)}: ${n} item${n === 1 ? '' : 's'}${brk ? ', no class' : ''}">${n > 1 ? n : ''}</button>`;
     }).join('');
   }
   html += '<div class="rowlabel total">All courses</div>' + weeks.map((w, k) => {
     const n = w.items.filter((i) => i.type !== 'break').length;
-    return `<button class="cell total l${level(w.score, max)}${w.isBreak ? ' brk' : ''}${w.key === state.selectedWeek ? ' sel' : ''}" style="--i:${k + state.courses.length * 4}" data-week="${w.key}" aria-label="Week of ${fmt(w.start)}: ${n} items${w.clash ? ', collision' : ''}">${n || ''}${w.clash ? '<span class="clash"></span>' : ''}</button>`;
+    return `<button class="cell total l${level(w.score, max)}${w.isBreak ? ' brk' : ''}${w.key === state.selectedWeek ? ' sel' : ''}" style="--col:${k};--row:${state.courses.length}" data-week="${w.key}" aria-label="Week of ${fmt(w.start)}: ${n} items${w.clash ? ', collision' : ''}">${n || ''}${w.clash ? '<span class="clash"></span>' : ''}</button>`;
   }).join('');
   heat.innerHTML = html;
   heat.classList.toggle('static', !animateNext);
-  if (animateNext) { const card = heat.closest('.radar-card'); card.style.animation = 'none'; void card.offsetWidth; card.style.animation = ''; }
   animateNext = false;
   lastWeeks = weeks;
+  // Keep the selected week in view when the radar is wider than the screen.
+  const wrap = heat.parentElement; const sel = heat.querySelector('.cell.total.sel');
+  if (sel && wrap.scrollWidth > wrap.clientWidth) {
+    const left = sel.offsetLeft - wrap.clientWidth / 2 + sel.offsetWidth / 2;
+    wrap.scrollLeft = Math.max(0, left);
+  }
   // Safety net: if animations never run (background tab, throttled renderer), still show everything.
   clearTimeout(renderHeat.settle);
-  renderHeat.settle = setTimeout(() => { heat.classList.add('static'); $('#week-card').classList.add('static'); }, 1600);
+  renderHeat.settle = setTimeout(() => { heat.classList.add('static'); }, 2000);
 }
 let animateNext = true;
 let lastWeeks = [];
@@ -226,7 +231,7 @@ function showTip(cell) {
   const cid = cell.dataset.cid;
   const items = w.items.filter((i) => !cid || i.courseId === cid);
   const tip = $('#tip');
-  tip.innerHTML = `<h4>Week of ${fmt(w.start)}${w.clash && !cid ? '<small>⚠ collision</small>' : ''}</h4>${items.length
+  tip.innerHTML = `<h4>Week of ${fmt(w.start)}${w.clash && !cid ? `<small>${ic('alert')}Collision</small>` : ''}</h4>${items.length
     ? `<ul>${items.map((i) => `<li><i style="background:${i.color}"></i>${esc(i.title)}<em>${i.type === 'break' ? 'no class' : fmt(fromIso(i.date), { weekday: 'short' })}</em></li>`).join('')}</ul>`
     : '<span class="sub">Nothing due</span>'}`;
   tip.hidden = false;
@@ -236,33 +241,39 @@ function showTip(cell) {
   tip.style.left = `${x}px`; tip.style.top = `${y}px`;
 }
 
-function countUp(el, to) {
-  const n = parseInt(to, 10);
-  if (isNaN(n) || String(n) !== String(to) || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = to; return; }
-  const t0 = performance.now(); const dur = 700;
-  const step = (t) => { const p = Math.min(1, (t - t0) / dur); el.textContent = Math.round(n * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(step); };
-  requestAnimationFrame(step);
-}
-
 function buildPreview() {
   const g = $('#preview-grid'); if (!g) return;
-  const rows = [['CS', '0102102200231002'], ['PHYS', '1010201030112004'], ['ENGL', '0201002020130204'], ['ALL', '1213212041243114']];
-  let html = ''; let i = 0;
-  for (const [name, pat] of rows) {
-    html += `<span>${name}</span>`;
-    for (const ch of pat) html += `<b class="l${ch}" style="--i:${i++}"></b>`;
+  // Synthetic sample: 16 weeks, levels 0–4, b = break, ! = collision (matches the sample semester's shape).
+  const weeks = ['1/18', '1/25', '2/1', '2/8', '2/15', '2/22', '3/1', '3/8', '3/15', '3/22', '3/29', '4/5', '4/12', '4/19', '4/26', '5/3'];
+  const rows = [
+    ['CS 2230', COLORS[0], '1012120301012113'],
+    ['PHYS 2070', COLORS[1], '1110101b20110213'],
+    ['ENGL 1050', COLORS[2], '0102011b02010304'],
+  ];
+  const total = '2123212b31233144';
+  const clash = new Set([3, 14, 15]);
+  g.style.gridTemplateColumns = `auto repeat(${weeks.length}, minmax(32px, 1fr))`;
+  let html = '<div></div>' + weeks.map((w) => `<div class="colhead">${w}</div>`).join('');
+  let r = 0;
+  for (const [name, color, pat] of rows) {
+    html += `<div class="rowlabel"><span class="dot" style="background:${color}"></span>${name}</div>`;
+    html += [...pat].map((ch, k) => `<span class="cell ${ch === 'b' ? 'brk' : `l${ch}`}" style="--col:${k};--row:${r}"></span>`).join('');
+    r++;
   }
+  html += '<div class="rowlabel total">All courses</div>' + [...total].map((ch, k) =>
+    `<span class="cell total ${ch === 'b' ? 'brk' : `l${ch}`}" style="--col:${k};--row:3">${ch === 'b' || ch === '0' ? '' : ch}${clash.has(k) ? '<span class="clash"></span>' : ''}</span>`).join('');
   g.innerHTML = html;
+  setTimeout(() => g.classList.add('static'), 2000);
 }
 
 function renderWeek(w, max) {
-  const card = $('#week-card'); card.classList.remove('static');
-  if (!w) { card.innerHTML = '<p class="empty">Pick a week on the radar.</p>'; return; }
+  const card = $('#week-card');
+  if (!w) { card.innerHTML = '<p class="empty top">Pick a week on the radar.</p>'; return; }
   const end = addDays(w.start, 6);
   const graded = w.items.filter((i) => i.type !== 'break');
   const lvl = level(w.score, max);
-  const tag = w.isBreak ? '<span class="pill ok">☾ Break week</span>'
-    : w.clash ? '<span class="pill hot">⚠ Collision week</span>'
+  const tag = w.isBreak ? `<span class="pill">${ic('break')}Break week</span>`
+    : w.clash ? `<span class="pill hot">${ic('alert')}Collision week</span>`
     : lvl >= 3 ? '<span class="pill hot">Heavy week</span>' : graded.length ? '<span class="pill ok">Manageable</span>' : '<span class="pill">Free week</span>';
   const plan = graded
     .map((i) => ({ ...i, startBy: addDays(fromIso(i.date), -(TYPES[i.type].prepDays)) }))
@@ -270,25 +281,26 @@ function renderWeek(w, max) {
   card.innerHTML = `
     <div class="wk-title"><h2>Week of ${fmt(w.start)} – ${fmt(end)}</h2>${tag}</div>
     <p class="sub">${graded.length} graded item${graded.length === 1 ? '' : 's'} · ${Math.round(w.gradeShare)}% of your total grades combined</p>
-    <ul class="items">${w.items.map(itemRow).join('') || '<li class="empty">Nothing due. Use it to get ahead.</li>'}</ul>
+    <ul class="items">${w.items.map((i) => itemRow(i)).join('') || '<li class="empty">Nothing due. Use it to get ahead.</li>'}</ul>
     ${graded.length ? `
     <div class="plan">
       <h3><span>Prep plan</span>${coachButton()}</h3>
-      <ol>${plan.map((i) => `<li><span class="startby">Start ${fmt(i.startBy, { weekday: 'short', month: 'short', day: 'numeric' })}</span> → ${esc(i.title)} <span class="sub">(${esc(i.course)}${i.weight ? `, ${i.weight}%` : ''})</span></li>`).join('')}</ol>
+      <ol>${plan.map((i) => `<li><span class="startby">Start ${fmt(i.startBy, { weekday: 'short', month: 'short', day: 'numeric' })}</span><span>${esc(i.title)} <span class="sub">· ${esc(i.course)}${i.weight ? ` · ${i.weight}%` : ''}</span></span></li>`).join('')}</ol>
       <div class="coach" id="coach" hidden></div>
     </div>` : ''}`;
 }
 function coachButton() {
-  if (!aiSupported()) return '<span class="pill" title="Your browser has no WebGPU">AI coach needs Chrome/Edge with WebGPU</span>';
-  return `<button class="btn small" id="btn-coach">✨ ${aiReady() ? 'Ask AI coach' : 'Load AI coach'}</button>`;
+  if (!aiSupported()) return '<span class="pill" title="Your browser has no WebGPU">AI coach needs Chrome or Edge with WebGPU</span>';
+  return `<button class="btn small" id="btn-coach">${ic('spark')}${aiReady() ? 'Ask AI coach' : 'Load AI coach'}</button>`;
 }
-function itemRow(i) {
+function itemRow(i, extra = '') {
   const d = fromIso(i.date);
   const t = TYPES[i.type] || TYPES.assignment;
-  return `<li class="item${i.done ? ' done' : ''}" style="--c:${i.color};--w:${Math.min(100, (i.weight || 0) * 3)}"${i.weight ? ' data-w' : ''}>
+  const type = TYPES[i.type] ? i.type : 'assignment';
+  return `<li class="item${i.done ? ' done' : ''}">
     <div class="when">${fmt(d, { weekday: 'short' })}<b>${d.getDate()}</b></div>
-    <div class="what"><strong>${esc(i.title)}</strong><span>${t.icon} ${t.label} · ${esc(i.course)}</span></div>
-    <div class="wt">${i.weight ? `${i.weight}%` : ''}</div></li>`;
+    <div class="what"><strong>${esc(i.title)}</strong><span class="meta"><span class="dot" style="background:${i.color}"></span>${esc(i.course)}<span class="sep">·</span><span class="tlabel" title="${t.label}">${ic(type)}<span>${t.label}</span></span>${extra ? `<span class="sep">·</span>${extra}` : ''}</span></div>
+    <div class="wt${i.weight ? '' : ' none'}">${i.weight ? `${i.weight}%` : '—'}</div></li>`;
 }
 
 function renderNext() {
@@ -296,38 +308,38 @@ function renderNext() {
     .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
   const heavy = allItems().filter((i) => i.type !== 'break').sort((a, b) => (b.weight || 0) - (a.weight || 0)).slice(0, 1)[0];
   $('#next-card').innerHTML = `
-    <div class="wk-title"><h2>Up next</h2>${heavy?.weight ? `<span class="pill">Biggest: ${esc(heavy.title)} · ${heavy.weight}%</span>` : ''}</div>
+    <div class="wk-title"><h2>Up next</h2>${heavy?.weight ? `<span class="pill" title="Highest-weighted item this term">Biggest: ${esc(heavy.title)} · ${heavy.weight}%</span>` : ''}</div>
     <ul class="items">${up.map((i) => {
       const days = Math.round((fromIso(i.date) - TODAY) / 864e5);
-      return itemRow({ ...i, title: `${i.title}` }).replace('</span></div>', ` · in ${days} day${days === 1 ? '' : 's'}</span></div>`);
-    }).join('') || '<li class="empty">Nothing upcoming. 🎉</li>'}</ul>`;
+      return itemRow(i, days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`);
+    }).join('') || '<li class="empty">Nothing upcoming. You are all caught up.</li>'}</ul>`;
 }
 
 function renderCourses() {
   $('#courses').innerHTML = state.courses.map((c) => {
     const graded = c.items.filter((i) => i.type !== 'break');
     const gsum = c.grading.reduce((s, g) => s + g.weight, 0);
-    const gcolors = ['var(--accent)', '#3b82f6', '#a855f7', '#f97316', '#ec4899', '#eab308', '#06b6d4'];
-    return `<article class="course card" data-cid="${c.id}">
+    const gshade = [100, 72, 50, 34, 22, 14, 9].map((p) => `color-mix(in srgb, var(--ink) ${p}%, var(--surface))`);
+    return `<article class="course panel" data-cid="${c.id}">
       <div class="course-head">
         <div><h3><span class="dot" style="background:${c.color}"></span>${esc(c.code)}</h3>
         <p>${esc(c.title || 'Untitled course')}${c.term ? ` · ${esc(c.term)}` : ''} · ${graded.length} deadlines</p></div>
-        <button class="xbtn" data-act="remove-course" aria-label="Remove ${esc(c.code)}">✕</button>
+        <button class="xbtn" data-act="remove-course" aria-label="Remove ${esc(c.code)}">${ic('x')}</button>
       </div>
-      ${c.grading.length ? `<div class="gbar" title="Grading breakdown">${c.grading.map((g, k) => `<span style="width:${(g.weight / Math.max(gsum, 100)) * 100}%;background:${gcolors[k % gcolors.length]}"></span>`).join('')}</div>
-      <div class="gkeys">${c.grading.map((g, k) => `<span><i style="background:${gcolors[k % gcolors.length]}"></i>${esc(g.category)} ${g.weight}%</span>`).join('')}${Math.round(gsum) !== 100 ? `<span class="sub">(totals ${Math.round(gsum)}%)</span>` : ''}</div>`
+      ${c.grading.length ? `<div class="gbar" title="Grading breakdown">${c.grading.map((g, k) => `<span style="flex:${g.weight} 1 0;background:${gshade[k % gshade.length]}"></span>`).join('')}${gsum < 100 ? `<span style="flex:${100 - gsum} 1 0;background:var(--h0)"></span>` : ''}</div>
+      <div class="gkeys">${c.grading.map((g, k) => `<span><i style="background:${gshade[k % gshade.length]}"></i>${esc(g.category)} <b>${g.weight}%</b></span>`).join('')}${Math.round(gsum) !== 100 ? `<span class="sub">(totals ${Math.round(gsum)}%)</span>` : ''}</div>`
       : '<p class="sub">No grading breakdown found in this syllabus.</p>'}
-      <details><summary>Review &amp; edit deadlines</summary>
+      <details><summary>Review &amp; edit deadlines ${ic('chev')}</summary>
         <table class="etable"><tbody>${c.items.map((i) => `<tr data-iid="${i.id}">
           <td class="c-date"><input type="date" value="${i.date}" data-f="date" aria-label="Date"></td>
           <td><input value="${esc(i.title)}" data-f="title" aria-label="Title"></td>
           <td class="c-type"><select data-f="type" aria-label="Type">${Object.entries(TYPES).map(([k, t]) => `<option value="${k}"${k === i.type ? ' selected' : ''}>${t.label}</option>`).join('')}</select></td>
           <td class="c-w"><input type="number" min="0" max="100" step="0.1" value="${i.weight ?? ''}" placeholder="%" data-f="weight" aria-label="Weight percent"></td>
           <td class="c-src src"><span class="badge ${i.source}" title="${srcTitle(i.source)}">${i.source}</span></td>
-          <td class="c-x"><button class="xbtn" data-act="del-item" aria-label="Delete">✕</button></td></tr>`).join('')}</tbody></table>
-        <button class="btn small" data-act="add-item" style="margin-top:10px">+ Add deadline</button>
+          <td class="c-x"><button class="xbtn" data-act="del-item" aria-label="Delete deadline">${ic('x')}</button></td></tr>`).join('')}</tbody></table>
+        <button class="btn small" data-act="add-item" style="margin-top:10px">${ic('plus')}Add deadline</button>
       </details>
-      ${c.grading.length ? `<details class="calc-d"><summary>What do I need on the rest?</summary>${calcHtml(c)}</details>` : ''}
+      ${c.grading.length ? `<details class="calc-d"><summary>What do I need on the rest? ${ic('chev')}</summary>${calcHtml(c)}</details>` : ''}
     </article>`;
   }).join('');
 }
@@ -423,10 +435,10 @@ function bind() {
       for await (const tok of aiCoach(`${fmt(w.start)} – ${fmt(addDays(w.start, 6))}`, w.items.filter((i) => i.type !== 'break'), fmt(TODAY, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))) {
         box.textContent += tok;
       }
-      btn.textContent = '✨ Ask again';
+      btn.innerHTML = `${ic('spark')}Ask again`;
     } catch (err) {
       box.hidden = false; box.textContent = `AI coach unavailable: ${err.message}`;
-      btn.textContent = '✨ Try again';
+      btn.innerHTML = `${ic('spark')}Try again`;
     } finally { box.classList.remove('caret'); btn.disabled = false; }
   });
 
@@ -468,8 +480,8 @@ function bind() {
 // Two-step confirm without a blocking dialog.
 function confirmInline(btn) {
   if (btn.dataset.armed) return true;
-  const old = btn.textContent; btn.dataset.armed = '1'; btn.textContent = btn.classList.contains('xbtn') ? 'Sure?' : 'Click again to confirm';
-  setTimeout(() => { delete btn.dataset.armed; btn.textContent = old; }, 2500);
+  const old = btn.innerHTML; btn.dataset.armed = '1'; btn.textContent = btn.classList.contains('xbtn') ? 'Sure?' : 'Click again to confirm';
+  setTimeout(() => { delete btn.dataset.armed; btn.innerHTML = old; }, 2500);
   return false;
 }
 function keepOpen(fn, cid) {
